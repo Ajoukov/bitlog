@@ -61,6 +61,7 @@ const sidebarSearch = $("#sidebar-search");
 
 /* user -> last active epoch (built before loadUsers) */
 let userLastActive = new Map();
+let heatmapYear = null;
 
 /* ---------- word counting (client guard only) ---------- */
 
@@ -286,6 +287,7 @@ function byDateThenTs(a, b) {
 /* ---------- per-user views ---------- */
 async function load(name) {
   if (!name) return;
+  heatmapYear = null;
   whoEl.textContent = decodeHTML(`@${name}`);
   rightPanel.style.display = "";
   rightEntries.style.display = "";
@@ -356,8 +358,24 @@ function scrollCalendarToRight() {
   });
 }
 
+function renderYearPicker(days, rerender) {
+  const box = $("#years");
+  const years = days.map((d) => new Date(d * DAY_MS).getUTCFullYear());
+  box.innerHTML = "";
+  for (let y = Math.min(...years); y <= Math.max(...years); y++) {
+    const b = document.createElement("button");
+    b.textContent = String(y);
+    if (y === heatmapYear) b.className = "active";
+    b.addEventListener("click", () => {
+      heatmapYear = heatmapYear === y ? null : y;
+      rerender();
+    });
+    box.appendChild(b);
+  }
+}
+
 /* ---------- shared calendar grid builder ---------- */
-function setupCalendarGrid(grid) {
+function setupCalendarGrid(grid, year) {
   const CELL = 12;
   const GAP = 3;
   const SPACER = 8;
@@ -365,21 +383,22 @@ function setupCalendarGrid(grid) {
   grid.innerHTML = "";
 
   const now = new Date();
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const firstSunday = startOfWeekLocal(end);
-  firstSunday.setDate(firstSunday.getDate() - 52 * 7);
-  // Build all 371 days
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = year === null || year === now.getFullYear() ? today : new Date(year, 11, 31);
+  const firstSunday = startOfWeekLocal(year === null ? end : new Date(year, 0, 1));
+  if (year === null) firstSunday.setDate(firstSunday.getDate() - 52 * 7);
+  const weeks = Math.floor((localDateToUnixDay(end) - localDateToUnixDay(firstSunday)) / 7) + 1;
   const allDays = [];
   let cur = new Date(firstSunday);
-  for (let i = 0; i < 53 * 7; i++) {
+  for (let i = 0; i < weeks * 7; i++) {
     allDays.push(new Date(cur.getFullYear(), cur.getMonth(), cur.getDate()));
     cur.setDate(cur.getDate() + 1);
   }
 
   // Split weeks at month boundaries into columns
   // Each column: { days: [{row, date}], month, year }
-  const columns = [];
-  for (let w = 0; w < 53; w++) {
+  let columns = [];
+  for (let w = 0; w < weeks; w++) {
     const weekDays = allDays.slice(w * 7, w * 7 + 7);
     let curMonth = weekDays[0].getMonth();
     let curYear = weekDays[0].getFullYear();
@@ -398,6 +417,7 @@ function setupCalendarGrid(grid) {
     }
     columns.push(col);
   }
+  if (year !== null) columns = columns.filter((c) => c.year === year);
 
   // Build grid-template-columns with spacers between months
   const colDefs = [];
@@ -452,9 +472,9 @@ function setupCalendarGrid(grid) {
 /* We render weeks as columns and days (Sun..Sat) as rows. */
 async function loadCalendar(name) {
   const grid = $("#calendar");
-  const { columns, colToGridCol } = setupCalendarGrid(grid);
-
   const dayToEntry = await fetch_calendar(name);
+  renderYearPicker(Object.keys(dayToEntry).map(Number), () => loadCalendar(name));
+  const { columns, colToGridCol } = setupCalendarGrid(grid, heatmapYear);
 
   for (let c = 0; c < columns.length; c++) {
     for (const { row, date } of columns[c].days) {
@@ -632,7 +652,6 @@ async function loadAll() {
 async function loadGlobalCalendar() {
   const grid = $("#calendar");
   if (!grid) return;
-  const { columns, colToGridCol } = setupCalendarGrid(grid);
 
   const j = await cachedGet(api("/all_recent?limit=5000"));
   const entries = Array.isArray(j.entries) ? j.entries : [];
@@ -644,6 +663,8 @@ async function loadGlobalCalendar() {
     if (!set) { set = new Set(); dayToUsers.set(e.date, set); }
     if (e.user) set.add(e.user);
   }
+  renderYearPicker([...dayToUsers.keys()], loadGlobalCalendar);
+  const { columns, colToGridCol } = setupCalendarGrid(grid, heatmapYear);
 
   for (let c = 0; c < columns.length; c++) {
     for (const { row, date } of columns[c].days) {
@@ -739,6 +760,7 @@ async function loadGlobalTimeline() {
 
 /* ---------- view toggling ---------- */
 async function showEveryone() {
+  heatmapYear = null;
   whoEl.textContent = decodeHTML("@everyone");
   rightEntries.style.display = "none";
   rightStreaks.style.display = "";
