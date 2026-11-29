@@ -706,6 +706,7 @@ a:hover { opacity: 0.75; }
     --side: 11rem;
     display: grid;
     align-items: start;
+    padding-inline: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
   }
 
   #left-sidebar,
