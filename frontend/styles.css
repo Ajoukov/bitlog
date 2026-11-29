@@ -29,8 +29,9 @@ body {
 /* ── layout ── */
 
 main.three-col {
+  --side: 14rem;
   display: grid;
-  grid-template-columns: min-content minmax(0, 1fr) 300px;
+  grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
   gap: 1.5rem;
   padding: 3rem 2rem;
 }
@@ -58,7 +59,6 @@ main.three-col {
   top: 2rem;
   padding: 1rem 1rem;
   white-space: nowrap;
-  width: 8.5rem;
 }
 
 /* ── header ── */
@@ -703,9 +703,10 @@ a:hover { opacity: 0.75; }
 
 @media (orientation: landscape) and (max-height: 500px) and (min-width: 500px) {
   main.three-col {
+    --side: 11rem;
     display: grid;
-    grid-template-columns: min-content minmax(0, 1fr) 220px;
     align-items: start;
+    padding-inline: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
   }
 
   #left-sidebar,
