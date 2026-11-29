@@ -355,13 +355,10 @@ async function loadTimeline(name) {
 /* Auto-scroll calendar to rightmost side */
 function scrollCalendarToRight() {
   const grid = $("#calendar");
-  if (!grid) return;
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      grid.scrollLeft = grid.scrollWidth - grid.clientWidth;
-    });
-  });
+  if (grid) grid.scrollLeft = grid.scrollWidth - grid.clientWidth;
 }
+
+new ResizeObserver(scrollCalendarToRight).observe($("#calendar"));
 
 function renderYearPicker(days, rerender) {
   const box = $("#years");

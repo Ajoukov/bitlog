@@ -58,6 +58,7 @@ main.three-col {
   top: 2rem;
   padding: 1rem 1rem;
   white-space: nowrap;
+  width: 8.5rem;
 }
 
 /* ── header ── */
@@ -445,6 +446,8 @@ button:hover, .linklike:hover {
 #users li {
   padding: 0.3rem 0;
   border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #users li:last-child { border-bottom: none; }
 
