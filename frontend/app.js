@@ -143,8 +143,13 @@ function localDateToUnixDay(d) {
 }
 const JOURNAL_OFFSET_MS = 18 * 60 * 60 * 1000;
 
-function localUnixDay(daysAgo = 0) {
+function journalToday() {
   const d = new Date(Date.now() - JOURNAL_OFFSET_MS);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function localUnixDay(daysAgo = 0) {
+  const d = journalToday();
   d.setDate(d.getDate() - daysAgo);
   return localDateToUnixDay(d);
 }
@@ -389,11 +394,10 @@ function setupCalendarGrid(grid, year) {
 
   grid.innerHTML = "";
 
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const end = year === null || year === now.getFullYear() ? today : new Date(year, 11, 31);
-  const firstSunday = startOfWeekLocal(year === null ? end : new Date(year, 0, 1));
-  if (year === null) firstSunday.setDate(firstSunday.getDate() - 52 * 7);
+  const today = journalToday();
+  const start = year === null ? new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1) : new Date(year, 0, 1);
+  const end = year === null ? today : new Date(year, 11, 31);
+  const firstSunday = startOfWeekLocal(start);
   const weeks = Math.floor((localDateToUnixDay(end) - localDateToUnixDay(firstSunday)) / 7) + 1;
   const allDays = [];
   let cur = new Date(firstSunday);
@@ -424,7 +428,9 @@ function setupCalendarGrid(grid, year) {
     }
     columns.push(col);
   }
-  if (year !== null) columns = columns.filter((c) => c.year === year);
+  columns = columns
+    .map((c) => ({ ...c, days: c.days.filter((d) => d.date >= start && d.date <= end) }))
+    .filter((c) => c.days.length);
 
   // Build grid-template-columns with spacers between months
   const colDefs = [];
