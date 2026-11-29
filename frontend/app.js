@@ -361,13 +361,20 @@ function scrollCalendarToRight() {
 function renderYearPicker(days, rerender) {
   const box = $("#years");
   const years = days.map((d) => new Date(d * DAY_MS).getUTCFullYear());
+  const options = [];
+  for (let y = Math.min(...years); y <= Math.max(...years); y++)
+    options.push(y);
+  options.push(null);
+  if (!options.includes(heatmapYear))
+    heatmapYear = null;
   box.innerHTML = "";
-  for (let y = Math.min(...years); y <= Math.max(...years); y++) {
+  for (const y of options) {
     const b = document.createElement("button");
-    b.textContent = String(y);
+    b.textContent = y === null ? "1Y" : String(y);
     if (y === heatmapYear) b.className = "active";
     b.addEventListener("click", () => {
-      heatmapYear = heatmapYear === y ? null : y;
+      if (heatmapYear === y) return;
+      heatmapYear = y;
       rerender();
     });
     box.appendChild(b);
