@@ -104,7 +104,6 @@
 }
 #entry-box #account-settings-toggle {
   background: transparent;
-  color: var(--muted);
   border: 0;
   padding: 0.15rem;
   height: 24px;
@@ -114,7 +113,6 @@
   align-items: center;
 }
 #entry-box #account-settings-toggle svg { display: block; }
-#entry-box #account-settings-toggle:hover { color: var(--accent); }
 
 #account-settings {
   display: flex;
