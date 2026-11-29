@@ -72,6 +72,20 @@ main.three-col {
   margin-bottom: 0.25rem;
 }
 
+.muted-icon {
+  color: var(--muted);
+}
+
+.muted-icon:hover {
+  color: var(--accent);
+}
+
+#repo-link {
+  display: inline-flex;
+  margin-left: 0.4rem;
+  vertical-align: middle;
+}
+
 #center > p {
   font-size: 0.75rem;
   color: var(--muted);
