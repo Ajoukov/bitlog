@@ -322,6 +322,15 @@ async function fetch_calendar(name) {
   return entries_to_dayToEntry(entries);
 }
 
+function timelineEntryLabel(e) {
+  const dayStr = unixDayToISO(e.date);
+  const wc = countWords(e.text);
+  let label = `${dayStr} - ${String(wc).padStart(2, "\u00a0")} word${wc === 1 ? "\u00a0" : "s"}`;
+  if (e.recovered)
+    label += " - recovered";
+  return label;
+}
+
 async function loadTimeline(name) {
   console.log("loadTimeline: IN");
   ul.innerHTML = "";
@@ -331,14 +340,11 @@ async function loadTimeline(name) {
   // console.log(entries);
 
   entries.forEach((e) => {
-    const dayStr = unixDayToISO(e.date);
-    const wc = countWords(e.text);
-
     const li = document.createElement("li");
 
     const d = document.createElement("span");
     d.className = "date";
-    d.textContent = decodeHTML(`${dayStr} - ${String(wc).padStart(2, "\u00a0")} word${wc === 1 ? "\u00a0" : "s"}`);
+    d.textContent = timelineEntryLabel(e);
 
     const t = document.createElement("span");
     t.className = "txt";
@@ -737,18 +743,13 @@ async function loadGlobalTimeline() {
   const entries = merged.sort(byDateThenTs);
 
   entries.forEach((e) => {
-    const dayStr = unixDayToISO(e.date);
-    const wc = countWords(e.text);
-    // console.log(e.text);
-    // console.log(wc);
-
     const li = document.createElement("li");
 
     const d = document.createElement("span");
     d.className = "date";
     d.appendChild(
       document.createTextNode(
-        `${dayStr} - ${String(wc).padStart(2, "\u00a0")} word${wc === 1 ? "\u00a0" : "s"} - `
+        `${timelineEntryLabel(e)} - `
       )
     );
     const name = document.createElement("a");

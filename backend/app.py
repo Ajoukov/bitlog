@@ -140,8 +140,38 @@ def put_item(user: str, ts_sec: int, date_day: int, text: str):
             "ts": Decimal(ts_sec),
             "date": Decimal(date_day),
             "text": text,
+            "recovered": False,
         }
     )
+
+def min_free_journal_day(ts_sec, zone):
+    # Same 18-hour shift as the frontend's localUnixDay().
+    journal_day = datetime.fromtimestamp(ts_sec - 18 * 3600, zone).date()
+    return (journal_day - date(1970, 1, 1)).days - 1
+
+
+def recovered_entry_days(items):
+    zones = {}
+    recovered_days = set()
+    for it in items:
+        name = it["user"]
+        day = int(it["date"])
+        key = (name, day)
+        if key in recovered_days:
+            continue
+        if "recovered" in it:
+            recovered = it["recovered"] is True
+        else:
+            # Older entries have no flag. Apply the posting cutoff using the
+            # user's saved time zone (historical time zones are not stored).
+            if name not in zones:
+                user = get_user(name) or {}
+                zones[name] = ZoneInfo(user.get("time_zone") or "UTC")
+            recovered = day < min_free_journal_day(int(it["ts"]), zones[name])
+        if recovered:
+            recovered_days.add(key)
+    return recovered_days
+
 # ==================== Middleware & Errors ====================
 @app.after_request
 def mark(resp):
@@ -235,10 +265,8 @@ def create_entry():
 
     bitlog_account.update_time_zone(name, account_user, data.get("time_zone"))
 
-    # Same 18-hour shift as the frontend's localUnixDay().
     zone = ZoneInfo(account_user.get("time_zone") or "UTC")
-    journal_day = datetime.fromtimestamp(ts_sec - 18 * 3600, zone).date()
-    min_free_day = (journal_day - date(1970, 1, 1)).days - 1
+    min_free_day = min_free_journal_day(ts_sec, zone)
 
     recovery_used = date_day < min_free_day
 
@@ -275,6 +303,7 @@ def create_entry():
                                 "ts": {"N": str(ts_sec)},
                                 "date": {"N": str(date_day)},
                                 "text": {"S": text},
+                                "recovered": {"BOOL": True},
                             },
                             "ConditionExpression": "attribute_not_exists(#ts)",
                             "ExpressionAttributeNames": {"#ts": "ts"},
@@ -326,17 +355,19 @@ def saved_login():
 def user_entries(name):
     """
     Returns the user's entries sorted ascending by ts.
-    Response: { name, entries: [{ts, date, text}, ...] }
+    Response: { name, entries: [{ts, date, text, recovered}, ...] }
     """
     ck = cache_key()
     if ck in _cache:
         return _cache[ck]
     items = query_user_range(name, scan_forward=True)
+    recovered_days = recovered_entry_days(items)
     out = [
         {
             "ts": int(it["ts"]),
             "date": int(it["date"]),
             "text": censor(safe_text(it.get("text", ""))),
+            "recovered": (it["user"], int(it["date"])) in recovered_days,
         }
         for it in items
     ]
@@ -349,17 +380,19 @@ def user_entries(name):
 def calendar(name):
     """
     Returns entries with their explicit Unix day.
-    Response: { entries: [{ts, date, text}, ...] }
+    Response: { entries: [{ts, date, text, recovered}, ...] }
     """
     ck = cache_key()
     if ck in _cache:
         return _cache[ck]
     items = query_user_range(name, scan_forward=True)
+    recovered_days = recovered_entry_days(items)
     out = [
         {
             "ts": int(it["ts"]),
             "date": int(it["date"]),
             "text": censor(safe_text(it.get("text", ""))),
+            "recovered": (it["user"], int(it["date"])) in recovered_days,
         }
         for it in items
     ]
@@ -395,7 +428,7 @@ def all_recent():
     """
     Returns recent entries across all users. Since the table is keyed by (user, ts),
     we do a table scan and sort client-side. (If this gets big, add a GSI.)
-    Response: { entries: [{user, ts, date, text}, ...] }
+    Response: { entries: [{user, ts, date, text, recovered}, ...] }
     """
     ck = cache_key()
     if ck in _cache:
@@ -420,6 +453,7 @@ def all_recent():
 
     # Sort by ts desc; if tie, by user asc.
     items.sort(key=lambda it: (int(it["ts"]), it.get("user", "")), reverse=True)
+    recovered_days = recovered_entry_days(items)
     items = items[:limit]
 
     out = [
@@ -428,6 +462,7 @@ def all_recent():
             "ts": int(it["ts"]),
             "date": int(it["date"]),
             "text": censor(safe_text(it.get("text", ""))),
+            "recovered": (it["user"], int(it["date"])) in recovered_days,
         }
         for it in items
     ]
