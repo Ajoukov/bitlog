@@ -260,11 +260,36 @@ button:hover, .linklike:hover {
 
 /* ── calendar heatmap ── */
 
+#viz-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
 #viz h2 {
   font-size: 0.95rem;
   font-weight: 600;
-  margin-bottom: 0.75rem;
   color: var(--fg);
+}
+
+#years {
+  display: flex;
+  gap: 0.25rem;
+}
+
+#years button {
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+}
+
+#years button.active {
+  background: var(--accent-dim);
+  color: var(--accent);
 }
 
 #viz h3 {
