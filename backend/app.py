@@ -59,12 +59,34 @@ def invalidate_cache():
     _cache.clear()
 
 # ==================== Text utils ====================
-WORD_RE = re.compile(r"(?:https?://|www\.)\S+|\b[\w’'-]+\b", re.IGNORECASE)
+WORD_RE = re.compile(r"\b[\w’'-]+\b")
+LINK_RE = re.compile(
+    r"\[([^\]\n]+)\]\(((?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)",
+    re.IGNORECASE,
+)
+MAX_LINKS = 1
+MAX_URL_CHARS = 100
+MAX_TEXT_CHARS = 120
+
+
+def visible_text(s: str) -> str:
+    return LINK_RE.sub(r"\1", s or "")
 
 
 def count_words(s: str) -> int:
     # Server still enforces <= 10 words, but we do NOT store this count.
-    return len(WORD_RE.findall(s or ""))
+    return len(WORD_RE.findall(visible_text(s)))
+
+
+def entry_limit_error(s: str):
+    links = LINK_RE.findall(s or "")
+    if len(links) > MAX_LINKS:
+        return f"max {MAX_LINKS} link"
+    if any(len(url) > MAX_URL_CHARS for _, url in links):
+        return f"links can be at most {MAX_URL_CHARS} characters"
+    if len(visible_text(s)) > MAX_TEXT_CHARS:
+        return f"max {MAX_TEXT_CHARS} characters"
+    return None
 
 
 def safe_text(s: str) -> str:
@@ -254,6 +276,9 @@ def create_entry():
     words = count_words(text)
     if words > 10:
         abort(400, f"max 10 words (have {words})")
+    limit_error = entry_limit_error(text)
+    if limit_error:
+        abort(400, limit_error)
     if isinstance(date_day, bool) or not isinstance(date_day, int):
         abort(400, "date must be an integer Unix day")
 
