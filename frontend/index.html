@@ -1,5 +1,12 @@
 <head>
   <meta charset="UTF-8" />
+  <script>
+    // Each domain keeps its own login cookie, so send the aliases to one host
+    // until nginx 301s them (#22). Runs before app.js, so no API calls happen
+    // on the alias.
+    if (location.hostname === "bitlog.joukov.dev" || location.hostname === "bitlog.us")
+      location.replace("https://bitlog.joukov.com" + location.pathname + location.search + location.hash);
+  </script>
   <title>bitlog</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <link rel="stylesheet" href="styles.css?v=37" />
