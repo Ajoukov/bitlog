@@ -14,6 +14,7 @@ import re
 import secrets
 import smtplib
 import ssl
+import time
 from email.message import EmailMessage
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -26,6 +27,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 COOKIE_NAME = "bitlog_auth"
 COOKIE_LIFETIME = 180 * 24 * 60 * 60
+RESET_LIFETIME = 60 * 60
 ADMIN_EMAIL = os.environ["BITLOG_ADMIN_EMAIL"]
 EMAIL_RE = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
 
@@ -252,6 +254,10 @@ def _verify_reset(user, reset_password):
     expected = user.get("reset_password_hash")
     if not isinstance(expected, str) or not isinstance(reset_password, str):
         return False
+    # Links look like "<expiry>.<random>"; older links without one are dead.
+    expires, dot, _ = reset_password.partition(".")
+    if not dot or not expires.isdecimal() or int(expires) < time.time():
+        return False
     return hmac.compare_digest(expected, _reset_hash(reset_password))
 
 
@@ -437,7 +443,8 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         username = _name(data.get("name"))
         user = _get_user(username)
         if user is not None and user.get("email"):
-            reset_password = secrets.token_urlsafe(32)
+            # The stored hash covers the expiry, so it can't be edited.
+            reset_password = f"{int(time.time()) + RESET_LIFETIME}.{secrets.token_urlsafe(32)}"
             try:
                 _users_tbl.update_item(
                     Key={"name": username},
@@ -452,6 +459,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
                     user["email"],
                     "Bitlog: reset your password",
                     "Use this link to choose a new Bitlog password:\n\n" + link + "\n\n"
+                    "The link expires in 1 hour. "
                     "Your existing password will keep working until you change it.\n",
                 )
             except Exception:
