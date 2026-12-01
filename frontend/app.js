@@ -72,7 +72,7 @@ let heatmapYear = null;
 
 const WORD_RE =
   /(?:^|[^\p{L}\p{M}\p{N}_])([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*(?:[’'-][\p{L}\p{M}\p{N}_]+)*)/gu;
-const LINK_RE = /\[([^\]\n]+)\]\(((?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)/gi;
+const LINK_RE = /\[([^\]\n]+)\]\(((https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)/gi;
 const MAX_LINKS = 1;
 const MAX_URL_CHARS = 100;
 const MAX_TEXT_CHARS = 120;
@@ -102,7 +102,7 @@ function renderEntryText(el, s) {
   for (const m of text.matchAll(LINK_RE)) {
     el.append(text.slice(last, m.index));
     const a = document.createElement("a");
-    a.href = /^https?:\/\//i.test(m[2]) ? m[2] : `https://${m[2]}`;
+    a.href = m[3] ? m[2] : `https://${m[2]}`;
     a.target = "_blank";
     a.rel = "noopener noreferrer nofollow";
     a.textContent = m[1];
