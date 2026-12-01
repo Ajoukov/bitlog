@@ -59,7 +59,7 @@ def invalidate_cache():
     _cache.clear()
 
 # ==================== Text utils ====================
-WORD_RE = re.compile(r"\b[\w’'-]+\b")
+WORD_RE = re.compile(r"(?:https?://|www\.)\S+|\b[\w’'-]+\b", re.IGNORECASE)
 
 
 def count_words(s: str) -> int:
