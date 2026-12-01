@@ -349,9 +349,10 @@ async function loadTimeline(name) {
     const t = document.createElement("span");
     t.className = "txt";
     t.textContent = decodeHTML(e.text || "");
-    t.style.marginLeft = "10px";
+    t.style.marginLeft = "5px";
 
     li.appendChild(d);
+    li.appendChild(document.createTextNode(" "));
     li.appendChild(t);
     ul.appendChild(li);
   });
@@ -761,9 +762,10 @@ async function loadGlobalTimeline() {
     const t = document.createElement("span");
     t.className = "txt";
     t.textContent = decodeHTML(e.text || "");
-    t.style.marginLeft = "10px";
+    t.style.marginLeft = "5px";
 
     li.appendChild(d);
+    li.appendChild(document.createTextNode(" "));
     li.appendChild(t);
     ul.appendChild(li);
   });
