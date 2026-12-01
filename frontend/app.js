@@ -352,8 +352,6 @@ async function loadTimeline(name) {
     t.style.marginLeft = "5px";
 
     li.appendChild(d);
-    // A real space, not just margin, so copied entries don't run the label
-    // into the text ("@gabriel2hr"); the margin shrinks to keep the 10px gap.
     li.appendChild(document.createTextNode(" "));
     li.appendChild(t);
     ul.appendChild(li);
@@ -767,8 +765,6 @@ async function loadGlobalTimeline() {
     t.style.marginLeft = "5px";
 
     li.appendChild(d);
-    // A real space, not just margin, so copied entries don't run the label
-    // into the text ("@gabriel2hr"); the margin shrinks to keep the 10px gap.
     li.appendChild(document.createTextNode(" "));
     li.appendChild(t);
     ul.appendChild(li);
