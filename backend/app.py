@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from curse_words import censor
 
-from flask import Flask, request, jsonify, abort, make_response
+from flask import Flask, request, jsonify, abort, make_response, send_from_directory
 import boto3
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Key
@@ -469,6 +469,13 @@ def all_recent():
     result = jsonify({"entries": out})
     _cache[ck] = result
     return result
+
+
+@app.route("/")
+def root():
+    if request.headers.get("Sec-Fetch-Dest") == "document":
+        return send_from_directory("../frontend", "index.html")
+    return all_recent()
 
 
 @app.route("/api/health")
