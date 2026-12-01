@@ -72,11 +72,44 @@ let heatmapYear = null;
 
 const WORD_RE =
   /(?:^|[^\p{L}\p{M}\p{N}_])([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*(?:[’'-][\p{L}\p{M}\p{N}_]+)*)/gu;
+const LINK_RE = /\[([^\]\n]+)\]\(((https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)/gi;
+const MAX_LINKS = 1;
+const MAX_URL_CHARS = 100;
+const MAX_TEXT_CHARS = 120;
+textEl.maxLength = MAX_TEXT_CHARS + MAX_URL_CHARS + 4;
+
+function visibleText(s) {
+  return htmlToText(String(s ?? "")).replace(LINK_RE, "$1");
+}
 
 function countWords(s) {
   let n = 0;
-  for (const _ of htmlToText(String(s ?? "")).matchAll(WORD_RE)) n++;
+  for (const _ of visibleText(s).matchAll(WORD_RE)) n++;
   return n;
+}
+
+function entryLimitError(s) {
+  const links = [...s.matchAll(LINK_RE)];
+  if (links.length > MAX_LINKS) return `max ${MAX_LINKS} link`;
+  if (links.some((m) => m[2].length > MAX_URL_CHARS)) return `links can be at most ${MAX_URL_CHARS} characters`;
+  if ([...visibleText(s)].length > MAX_TEXT_CHARS) return `max ${MAX_TEXT_CHARS} characters`;
+  return null;
+}
+
+function renderEntryText(el, s) {
+  const text = decodeHTML(s || "");
+  let last = 0;
+  for (const m of text.matchAll(LINK_RE)) {
+    el.append(text.slice(last, m.index));
+    const a = document.createElement("a");
+    a.href = m[3] ? m[2] : `https://${m[2]}`;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer nofollow";
+    a.textContent = m[1];
+    el.append(a);
+    last = m.index + m[0].length;
+  }
+  el.append(text.slice(last));
 }
 
 /* live counter under the textarea */
@@ -90,7 +123,7 @@ function updateWordCount() {
 
 /* ---------- interestingness scoring for heatmap ---------- */
 function scoreEntry(text) {
-  const plain = htmlToText(String(text ?? ""));
+  const plain = visibleText(text);
   const matches = [...plain.matchAll(WORD_RE)].map(m => m[1]);
   const words = matches.length;
   if (words === 0) return 0;
@@ -180,6 +213,8 @@ async function submit() {
   const w = countWords(text);
   if (w === 0) return msg("entry text required");
   if (w > 10) return msg(`max 10 words (have ${w})`);
+  const limitError = entryLimitError(text);
+  if (limitError) return msg(limitError);
   const selected = $('input[name="entry-date"]:checked').value;
   const date = selected === "custom"
     ? $("#recovery-date").valueAsNumber / DAY_MS
@@ -348,7 +383,7 @@ async function loadTimeline(name) {
 
     const t = document.createElement("span");
     t.className = "txt";
-    t.textContent = decodeHTML(e.text || "");
+    renderEntryText(t, e.text);
     t.style.marginLeft = "5px";
 
     li.appendChild(d);
@@ -657,7 +692,7 @@ async function loadAll() {
 
     const txt = document.createElement("span");
     txt.className = "txt";
-    txt.textContent = decodeHTML(e.text || "");
+    renderEntryText(txt, e.text);
 
     li.appendChild(meta);
     li.appendChild(txt);
@@ -761,7 +796,7 @@ async function loadGlobalTimeline() {
 
     const t = document.createElement("span");
     t.className = "txt";
-    t.textContent = decodeHTML(e.text || "");
+    renderEntryText(t, e.text);
     t.style.marginLeft = "5px";
 
     li.appendChild(d);
