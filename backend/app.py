@@ -459,10 +459,7 @@ def all_recent():
     if ck in _cache:
         return _cache[ck]
 
-    try:
-        limit = int(request.args.get("limit", "200"))
-    except ValueError:
-        limit = 200
+    limit = request.args.get("limit", type=int)
 
     items = []
     kwargs = {}
