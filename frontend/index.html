@@ -33,6 +33,7 @@
           </div>
           <div class="auth-secondary-row">
             <label class="auth-checkbox"><input id="login-stay" type="checkbox" checked /> stay signed in</label>
+            <button id="login-passkey" type="button" class="auth-link">use a passkey</button>
             <button id="login-reset-email" type="button" class="auth-link">reset through email</button>
           </div>
         </form>
@@ -64,6 +65,11 @@
             <label class="auth-checkbox"><input id="account-reminders" type="checkbox" /> streak reminders</label>
             <input id="account-new-password" type="password" placeholder="new password (optional)"
                    autocomplete="new-password" aria-label="New password (optional)" />
+            <div id="account-passkeys" class="auth-secondary-row"></div>
+            <div class="auth-secondary-row">
+              <button id="account-add-key" type="button" class="auth-link">add security key</button>
+              <button id="account-add-passkey" type="button" class="auth-link">add passkey</button>
+            </div>
             <div id="account-feedback" role="status"></div>
             <div class="auth-settings-actions">
               <button id="account-logout" type="button">log out</button>
@@ -123,6 +129,6 @@
       </div>
     </div>
   </main>
-  <script src="account-panel.js?v=3"></script>
+  <script src="account-panel.js?v=4"></script>
   <script src="app.js?v=39"></script>
 </body>

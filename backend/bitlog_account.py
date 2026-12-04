@@ -16,17 +16,19 @@ import smtplib
 import ssl
 import time
 from email.message import EmailMessage
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from botocore.exceptions import ClientError
 from curse_words import censor
 from flask import abort, jsonify, make_response, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from itsdangerous import base64_decode, base64_encode
 
 
 COOKIE_NAME = "bitlog_auth"
-COOKIE_LIFETIME = 180 * 24 * 60 * 60
+COOKIE_LIFETIME = 30 * 24 * 60 * 60
+OLD_COOKIE_LIFETIME = 180 * 24 * 60 * 60  # logins from before the 30-day limit
 RESET_LIFETIME = 60 * 60
 ADMIN_EMAIL = os.environ["BITLOG_ADMIN_EMAIL"]
 EMAIL_RE = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
@@ -54,6 +56,44 @@ def mask_email(address):
     return mask(local) + "@" + ".".join(pieces)
 
 
+def _passkeys(user):
+    return [
+        {"type": "public-key", "id": k["id"], "transports": k["transports"]}
+        for k in user.get("passkeys") or []
+    ]
+
+
+def _save_passkeys(name, keys):
+    updated = _users_tbl.update_item(
+        Key={"name": name},
+        UpdateExpression="SET passkeys = :keys",
+        ExpressionAttributeValues={":keys": keys},
+        ReturnValues="ALL_NEW",
+    )["Attributes"]
+    return jsonify(account_payload(updated, mode="signed"))
+
+
+def _verify_passkey(name, verify, data, **kwargs):
+    origin = os.getenv("BITLOG_URL", "https://bitlog.joukov.com/").rstrip("/")
+    try:
+        challenge = base64_decode(data["challenge"])
+        issued = _serializer.loads(challenge, salt="bitlog-passkey", max_age=300)
+        verified = verify(
+            credential=data["credential"], expected_challenge=challenge, expected_origin=origin,
+            expected_rp_id=urlsplit(origin).hostname, require_user_verification=True, **kwargs,
+        )
+        # Each challenge works once.
+        _users_tbl.update_item(
+            Key={"name": name},
+            UpdateExpression="SET passkey_used = :issued",
+            ConditionExpression="attribute_not_exists(passkey_used) OR passkey_used < :issued",
+            ExpressionAttributeValues={":issued": issued},
+        )
+        return verified
+    except Exception:
+        _app.logger.warning("Passkey verification failed", exc_info=True)
+
+
 def account_payload(user, **extra):
     email = user.get("email") or ""
     payload = {
@@ -63,6 +103,7 @@ def account_payload(user, **extra):
         "email_masked": mask_email(email),
         "reminders_enabled": user.get("reminders_enabled") is True,
         "recovery_credits": int(user.get("recovery_credits") or 0),
+        "passkeys": _passkeys(user),
     }
     payload.update(extra)
     return payload
@@ -78,6 +119,7 @@ def _signed_token(user, remember):
         "n": user["name"],
         "p": _proof(user["name"], user.get("password") or ""),
         "r": bool(remember),
+        "e": int(time.time()) + COOKIE_LIFETIME,
     }, salt="bitlog-auth-v1")
 
 
@@ -119,10 +161,10 @@ def _read_identity():
             return None, "no_cookie"
     error = "token_failed" if from_memory else "cookie_failed"
     try:
-        token = _serializer.loads(raw, salt="bitlog-auth-v1", max_age=COOKIE_LIFETIME)
+        token = _serializer.loads(raw, salt="bitlog-auth-v1", max_age=OLD_COOKIE_LIFETIME)
     except (BadSignature, SignatureExpired):
         return None, error
-    if not isinstance(token, dict):
+    if not isinstance(token, dict) or token.get("e", float("inf")) < time.time():
         return None, error
     name = token.get("n")
     proof = token.get("p")
@@ -371,6 +413,49 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         response = make_response(jsonify({"ok": True}))
         response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="Lax")
         return response
+
+    @app.route("/api/account/passkey/options", methods=["POST"])
+    def bitlog_passkey_options():
+        name = _json_data().get("name", "")
+        user = name and _get_user(_name(name))
+        return jsonify({
+            "challenge": base64_encode(_serializer.dumps(time.time_ns(), salt="bitlog-passkey")).decode(),
+            "user_id": base64_encode(name.encode()[:64]).decode(),
+            "keys": _passkeys(user or {}),
+        })
+
+    @app.route("/api/account/passkey/add", methods=["POST"])
+    def bitlog_passkey_add():
+        import webauthn  # imported here so the site still runs without it
+        name, user, _remember = require_signed_in()
+        data = _json_data()
+        verified = _verify_passkey(name, webauthn.verify_registration_response, data)
+        if not verified:
+            return _auth_failure("passkey_failed", "could not add this passkey")
+        return _save_passkeys(name, (user.get("passkeys") or []) + [{
+            "id": base64_encode(verified.credential_id).decode(),
+            "public_key": verified.credential_public_key,
+            "transports": data["credential"]["response"].get("transports") or [],
+        }])
+
+    @app.route("/api/account/passkey/remove", methods=["POST"])
+    def bitlog_passkey_remove():
+        name, user, _remember = require_signed_in()
+        removed = _json_data().get("id")
+        return _save_passkeys(name, [k for k in user.get("passkeys") or [] if k["id"] != removed])
+
+    @app.route("/api/account/passkey/login", methods=["POST"])
+    def bitlog_passkey_login():
+        import webauthn
+        data = _json_data()
+        user = _get_user(_name(data.get("name"))) or {}
+        for key in user.get("passkeys") or []:
+            if key["id"] == data["credential"]["id"] and _verify_passkey(
+                user["name"], webauthn.verify_authentication_response, data,
+                credential_public_key=bytes(key["public_key"]), credential_current_sign_count=0,
+            ):
+                return _signed_in_response(user, data.get("stay_signed_in") is True)
+        return _auth_failure("login_failed", "passkey sign-in failed")
 
     @app.route("/api/account/settings", methods=["POST"])
     def bitlog_account_settings():

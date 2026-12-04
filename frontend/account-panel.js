@@ -92,6 +92,7 @@
     removeEmailRequested = false;
     ui.reminders.checked = data.reminders_enabled === true;
     ui.newPassword.value = "";
+    showPasskeys(data.passkeys);
     settingsMessage();
     ui.loginPassword.value = "";
     ui.resetPassword.value = "";
@@ -179,6 +180,62 @@
       submitting = false;
       ui.loginSubmit.disabled = false;
     }
+  }
+
+  async function passkeyLogin() {
+    const name = ui.loginName.value.trim();
+    notice();
+    try {
+      const { challenge, keys } = await send("passkey/options", { name });
+      if (name && !keys.length) throw new Error("No passkey is set up for this username.");
+      const credential = await navigator.credentials.get({
+        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON({
+          challenge, allowCredentials: keys, userVerification: "required",
+        }),
+      });
+      const data = await send("passkey/login", {
+        name: name || new TextDecoder().decode(credential.response.userHandle),
+        challenge, credential, stay_signed_in: ui.loginStay.checked,
+      });
+      signedIn(data);
+      if (typeof window.load === "function") void window.load(data.name);
+    } catch (error) {
+      notice(error.message);
+    }
+  }
+
+  async function addPasskey(authenticatorAttachment) {
+    settingsMessage();
+    try {
+      const { challenge, keys, user_id } = await send("passkey/options", { name: activeName });
+      const credential = await navigator.credentials.create({
+        publicKey: PublicKeyCredential.parseCreationOptionsFromJSON({
+          challenge, excludeCredentials: keys,
+          hints: authenticatorAttachment && ["security-key"],
+          rp: { name: "Bitlog" },
+          user: { id: user_id, name: activeName, displayName: activeName },
+          pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: "public-key", alg })),
+          authenticatorSelection: {
+            authenticatorAttachment, residentKey: "required", userVerification: "required",
+          },
+        }),
+      });
+      showPasskeys((await send("passkey/add", { challenge, credential })).passkeys);
+    } catch (error) {
+      settingsMessage(error.message);
+    }
+  }
+
+  function showPasskeys(keys = []) {
+    ui.passkeys.replaceChildren(...keys.map((key, i) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "auth-link";
+      button.textContent = `remove ${key.transports.includes("internal") ? "passkey" : "security key"} ${i + 1}`;
+      button.addEventListener("click", () => send("passkey/remove", { id: key.id })
+        .then((data) => showPasskeys(data.passkeys), (error) => settingsMessage(error.message)));
+      return button;
+    }));
   }
 
   async function requestReset() {
@@ -315,7 +372,8 @@
       settingsToggle: "account-settings-toggle", email: "account-email",
       removeEmail: "account-remove-email", reminders: "account-reminders", newPassword: "account-new-password",
       saveSettings: "account-save", settingsMessage: "account-feedback",
-      logout: "account-logout",
+      logout: "account-logout", loginPasskey: "login-passkey", passkeys: "account-passkeys",
+      addKey: "account-add-key", addPasskey: "account-add-passkey",
     })) {
       ui[name] = el(id);
       if (!ui[name]) throw new Error(`Missing account UI element: ${id}`);
@@ -333,6 +391,9 @@
       }
     });
     ui.logout.addEventListener("click", logout);
+    ui.loginPasskey.addEventListener("click", passkeyLogin);
+    ui.addKey.addEventListener("click", () => addPasskey("cross-platform"));
+    ui.addPasskey.addEventListener("click", () => addPasskey());
     void refreshAuthentication();
   }
 
