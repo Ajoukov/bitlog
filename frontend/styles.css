@@ -329,6 +329,7 @@ button:hover, .linklike:hover {
   overflow-x: auto;
   max-width: 100%;
   scrollbar-color: var(--border) transparent;
+  justify-content: safe center;
 }
 
 .month-label {
