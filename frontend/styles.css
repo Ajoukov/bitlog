@@ -30,9 +30,11 @@ body {
 
 main.three-col {
   --side: 14rem;
+  --panel-gap: 0.75rem;
   display: grid;
   grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
   gap: 1.5rem;
+  gap: var(--panel-gap);
   padding: 3rem 2rem;
 }
 
@@ -53,6 +55,10 @@ main.three-col {
   padding: 1.5rem;
 }
 
+#entry-box {
+  margin-bottom: var(--panel-gap);
+}
+
 #left-sidebar {
   align-self: start;
   position: sticky;
@@ -69,7 +75,7 @@ main.three-col {
   letter-spacing: 0.04em;
   text-transform: lowercase;
   color: var(--fg);
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--panel-gap);
 }
 
 .muted-icon {
@@ -619,7 +625,7 @@ a:hover { opacity: 0.75; }
     display: flex;
     flex-direction: column;
     padding: 1.5rem 1rem;
-    gap: 1rem;
+    --panel-gap: 0.5rem;
   }
 
   #left-sidebar {
