@@ -91,6 +91,7 @@
     ui.removeEmail.textContent = "remove email";
     removeEmailRequested = false;
     ui.reminders.checked = data.reminders_enabled === true;
+    ui.passkeyOnly.checked = data.passkey_only === true;
     ui.newPassword.value = "";
     showPasskeys(data.passkeys);
     settingsMessage();
@@ -227,6 +228,7 @@
   }
 
   function showPasskeys(keys = []) {
+    ui.passkeyOnly.parentElement.hidden = !keys.length;
     ui.passkeys.replaceChildren(...keys.map((key, i) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -299,6 +301,7 @@
       removeEmailRequested = false;
       ui.removeEmail.textContent = "remove email";
       ui.reminders.checked = currentPreferences?.reminders_enabled === true;
+      ui.passkeyOnly.checked = currentPreferences?.passkey_only === true;
       ui.newPassword.value = "";
       settingsMessage();
     }
@@ -307,7 +310,7 @@
   async function saveSettings(event) {
     event.preventDefault();
     if (mode !== "signed" || submitting) return;
-    const values = { reminders_enabled: ui.reminders.checked };
+    const values = { reminders_enabled: ui.reminders.checked, passkey_only: ui.passkeyOnly.checked };
     const email = ui.email.value.trim();
     if (removeEmailRequested) values.remove_email = true;
     else if (email) values.email = email;
@@ -316,11 +319,8 @@
     ui.saveSettings.disabled = true;
     settingsMessage();
     try {
-      const changedPassword = !!ui.newPassword.value;
       const result = await send("settings", values);
-      if (changedPassword) {
-        memoryToken = typeof result.auth_token === "string" ? result.auth_token : null;
-      }
+      if (result.auth_token) memoryToken = result.auth_token;
       updateUser(result);
       ui.settings.hidden = true;
       ui.settingsToggle.setAttribute("aria-expanded", "false");
@@ -374,6 +374,7 @@
       saveSettings: "account-save", settingsMessage: "account-feedback",
       logout: "account-logout", loginPasskey: "login-passkey", passkeys: "account-passkeys",
       addKey: "account-add-key", addPasskey: "account-add-passkey",
+      passkeyOnly: "account-passkey-only",
     })) {
       ui[name] = el(id);
       if (!ui[name]) throw new Error(`Missing account UI element: ${id}`);

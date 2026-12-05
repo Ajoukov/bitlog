@@ -104,6 +104,7 @@ def account_payload(user, **extra):
         "reminders_enabled": user.get("reminders_enabled") is True,
         "recovery_credits": int(user.get("recovery_credits") or 0),
         "passkeys": _passkeys(user),
+        "passkey_only": user.get("passkey_only") is True,
     }
     payload.update(extra)
     return payload
@@ -144,7 +145,7 @@ def _signed_in_response(user, remember, **extra):
     return response
 
 
-def _read_identity():
+def _read_identity(max_age=OLD_COOKIE_LIFETIME):
     # A bearer token takes priority over a cookie: never silently fall back to
     # an existing cookie if a supplied in-memory token fails authentication.
     authorization = request.headers.get("Authorization")
@@ -161,7 +162,7 @@ def _read_identity():
             return None, "no_cookie"
     error = "token_failed" if from_memory else "cookie_failed"
     try:
-        token = _serializer.loads(raw, salt="bitlog-auth-v1", max_age=OLD_COOKIE_LIFETIME)
+        token = _serializer.loads(raw, salt="bitlog-auth-v1", max_age=max_age)
     except (BadSignature, SignatureExpired):
         return None, error
     if not isinstance(token, dict) or token.get("e", float("inf")) < time.time():
@@ -187,6 +188,18 @@ def require_signed_in():
     identity, _error = _read_identity()
     if identity is None:
         abort(401, "not signed in")
+    return identity
+
+
+def _refuse(message):
+    return jsonify({"ok": False, "message": message}), 403
+
+
+def _require_can_edit():
+    """Passkey-only accounts need a recent sign-in, so a stolen cookie can't change them."""
+    identity = require_signed_in()
+    if identity[1].get("passkey_only") and _read_identity(max_age=600)[0] is None:
+        abort(make_response(_refuse("Log out and sign in again to change this.")))
     return identity
 
 
@@ -294,7 +307,7 @@ def _reset_hash(reset_password):
 
 def _verify_reset(user, reset_password):
     expected = user.get("reset_password_hash")
-    if not isinstance(expected, str) or not isinstance(reset_password, str):
+    if user.get("passkey_only") or not isinstance(expected, str) or not isinstance(reset_password, str):
         return False
     # Links look like "<expiry>.<random>"; older links without one are dead.
     expires, dot, _ = reset_password.partition(".")
@@ -402,7 +415,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
                 if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                     raise
                 user = _get_user(username)
-        if user is None or user.get("password", "") != provided:
+        if user is None or user.get("passkey_only") or user.get("password", "") != provided:
             return _auth_failure("login_failed", "incorrect username or password")
         if not created:
             update_time_zone(username, user, zone)
@@ -427,7 +440,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
     @app.route("/api/account/passkey/add", methods=["POST"])
     def bitlog_passkey_add():
         import webauthn  # imported here so the site still runs without it
-        name, user, _remember = require_signed_in()
+        name, user, _remember = _require_can_edit()
         data = _json_data()
         verified = _verify_passkey(name, webauthn.verify_registration_response, data)
         if not verified:
@@ -440,9 +453,12 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
 
     @app.route("/api/account/passkey/remove", methods=["POST"])
     def bitlog_passkey_remove():
-        name, user, _remember = require_signed_in()
+        name, user, _remember = _require_can_edit()
         removed = _json_data().get("id")
-        return _save_passkeys(name, [k for k in user.get("passkeys") or [] if k["id"] != removed])
+        kept = [k for k in user.get("passkeys") or [] if k["id"] != removed]
+        if user.get("passkey_only") and not kept:
+            return _refuse("This is your only way to sign in.")
+        return _save_passkeys(name, kept)
 
     @app.route("/api/account/passkey/login", methods=["POST"])
     def bitlog_passkey_login():
@@ -459,7 +475,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
 
     @app.route("/api/account/settings", methods=["POST"])
     def bitlog_account_settings():
-        name, user, remember = require_signed_in()
+        name, user, remember = _require_can_edit()
         data = _json_data()
         update_time_zone(name, user, data.get("time_zone"))
         old_email = user.get("email") or ""
@@ -482,6 +498,16 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         new_password = data.get("new_password")
         if new_password is not None and (not isinstance(new_password, str) or not new_password):
             abort(400, "new password must not be empty")
+        was_passkey_only = user.get("passkey_only") is True
+        passkey_only = data.get("passkey_only", was_passkey_only) is True
+        if passkey_only and new_password:
+            return _refuse("Untick passkeys only to set a password.")
+        if was_passkey_only and not passkey_only and not new_password:
+            return _refuse("Enter a new password to turn off passkeys only.")
+        if passkey_only and not was_passkey_only:
+            if len(user.get("passkeys") or []) < 2:
+                return _refuse("Add a second passkey first, as a backup.")
+            new_password = secrets.token_urlsafe(32)
 
         names = {"#email": "email", "#reminders": "reminders_enabled", "#password": "password"}
         values = {":old_password": user.get("password", ""), ":reminders": reminder}
@@ -496,6 +522,8 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
             names["#reset"] = "reset_password_hash"
             values[":new_password"] = new_password
             set_parts.append("#password = :new_password")
+            values[":passkey_only"] = passkey_only
+            set_parts.append("passkey_only = :passkey_only")
             remove_parts.append("#reset")
         update = "SET " + ", ".join(set_parts)
         if remove_parts:
@@ -527,7 +555,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         data = _json_data()
         username = _name(data.get("name"))
         user = _get_user(username)
-        if user is not None and user.get("email"):
+        if user is not None and user.get("email") and not user.get("passkey_only"):
             # The stored hash covers the expiry, so it can't be edited.
             reset_password = f"{int(time.time()) + RESET_LIFETIME}.{secrets.token_urlsafe(32)}"
             try:
