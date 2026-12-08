@@ -3,8 +3,8 @@
 Register with init_account(...) at the end of app.py, before the __main__ guard.
 All responses expose saved email addresses only in masked form.
 
-Existing users' normal passwords are intentionally left in the legacy storage
-format; this module does not migrate or alter old users until they change one.
+Passwords are stored only as salted hashes. Run migrate_passwords.py before
+starting this version against a legacy users table.
 """
 
 import hashlib
@@ -24,11 +24,11 @@ from curse_words import censor
 from flask import abort, jsonify, make_response, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from itsdangerous import base64_decode, base64_encode
+from password_storage import hash_password, verify_password
 
 
 COOKIE_NAME = "bitlog_auth"
 COOKIE_LIFETIME = 30 * 24 * 60 * 60
-OLD_COOKIE_LIFETIME = 180 * 24 * 60 * 60  # logins from before the 30-day limit
 RESET_LIFETIME = 60 * 60
 ADMIN_EMAIL = os.environ["BITLOG_ADMIN_EMAIL"]
 EMAIL_RE = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
@@ -110,18 +110,18 @@ def account_payload(user, **extra):
     return payload
 
 
-def _proof(name, password):
-    data = (name + "\0" + (password or "")).encode("utf-8")
+def _proof(name, password_hash):
+    data = (name + "\0" + password_hash).encode("utf-8")
     return hmac.new(_secret, data, hashlib.sha256).hexdigest()
 
 
 def _signed_token(user, remember):
     return _serializer.dumps({
         "n": user["name"],
-        "p": _proof(user["name"], user.get("password") or ""),
+        "p": _proof(user["name"], user["password_hash"]),
         "r": bool(remember),
         "e": int(time.time()) + COOKIE_LIFETIME,
-    }, salt="bitlog-auth-v1")
+    }, salt="bitlog-auth-v2")
 
 
 def _signed_in_response(user, remember, **extra):
@@ -142,10 +142,11 @@ def _signed_in_response(user, remember, **extra):
         response.delete_cookie(
             COOKIE_NAME, path="/", secure=True, httponly=True, samesite="Lax",
         )
+    response.delete_cookie("bitlog_login", path="/", secure=True, httponly=True, samesite="Lax")
     return response
 
 
-def _read_identity(max_age=OLD_COOKIE_LIFETIME):
+def _read_identity(max_age=COOKIE_LIFETIME):
     # A bearer token takes priority over a cookie: never silently fall back to
     # an existing cookie if a supplied in-memory token fails authentication.
     authorization = request.headers.get("Authorization")
@@ -162,7 +163,7 @@ def _read_identity(max_age=OLD_COOKIE_LIFETIME):
             return None, "no_cookie"
     error = "token_failed" if from_memory else "cookie_failed"
     try:
-        token = _serializer.loads(raw, salt="bitlog-auth-v1", max_age=max_age)
+        token = _serializer.loads(raw, salt="bitlog-auth-v2", max_age=max_age)
     except (BadSignature, SignatureExpired):
         return None, error
     if not isinstance(token, dict) or token.get("e", float("inf")) < time.time():
@@ -177,8 +178,8 @@ def _read_identity(max_age=OLD_COOKIE_LIFETIME):
     if remember is not (not from_memory):
         return None, error
     user = _get_user(name)
-    if user is None or not hmac.compare_digest(
-        proof, _proof(name, user.get("password") or "")
+    if user is None or not isinstance(user.get("password_hash"), str) or not hmac.compare_digest(
+        proof, _proof(name, user["password_hash"])
     ):
         return None, error
     return (name, user, remember), None
@@ -248,9 +249,9 @@ def update_time_zone(name, user, value):
         _users_tbl.update_item(
             Key={"name": name},
             UpdateExpression="SET #tz = :zone",
-            ConditionExpression="#password = :password",
-            ExpressionAttributeNames={"#tz": "time_zone", "#password": "password"},
-            ExpressionAttributeValues={":zone": zone, ":password": user.get("password", "")},
+            ConditionExpression="#hash = :hash",
+            ExpressionAttributeNames={"#tz": "time_zone", "#hash": "password_hash"},
+            ExpressionAttributeValues={":zone": zone, ":hash": user["password_hash"]},
         )
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -307,7 +308,7 @@ def _reset_hash(reset_password):
 
 def _verify_reset(user, reset_password):
     expected = user.get("reset_password_hash")
-    if user.get("passkey_only") or not isinstance(expected, str) or not isinstance(reset_password, str):
+    if user.get("passkey_only") or not isinstance(user.get("password_hash"), str) or not isinstance(expected, str) or not isinstance(reset_password, str):
         return False
     # Links look like "<expiry>.<random>"; older links without one are dead.
     expires, dot, _ = reset_password.partition(".")
@@ -399,7 +400,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         if user is None:
             if not provided:
                 abort(400, "password required to create an account")
-            item = {"name": username, "password": provided, "reminders_enabled": False}
+            item = {"name": username, "password_hash": hash_password(provided), "reminders_enabled": False}
             if zone:
                 item["time_zone"] = zone
             try:
@@ -415,7 +416,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
                 if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                     raise
                 user = _get_user(username)
-        if user is None or user.get("passkey_only") or user.get("password", "") != provided:
+        if user is None or user.get("passkey_only") or (not created and not verify_password(user.get("password_hash"), provided)):
             return _auth_failure("login_failed", "incorrect username or password")
         if not created:
             update_time_zone(username, user, zone)
@@ -425,6 +426,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
     def bitlog_account_logout():
         response = make_response(jsonify({"ok": True}))
         response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="Lax")
+        response.delete_cookie("bitlog_login", path="/", secure=True, httponly=True, samesite="Lax")
         return response
 
     @app.route("/api/account/passkey/options", methods=["POST"])
@@ -465,6 +467,8 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         import webauthn
         data = _json_data()
         user = _get_user(_name(data.get("name"))) or {}
+        if not isinstance(user.get("password_hash"), str):
+            return _auth_failure("login_failed", "passkey sign-in failed")
         for key in user.get("passkeys") or []:
             if key["id"] == data["credential"]["id"] and _verify_passkey(
                 user["name"], webauthn.verify_authentication_response, data,
@@ -509,8 +513,8 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
                 return _refuse("Add a second passkey first, as a backup.")
             new_password = secrets.token_urlsafe(32)
 
-        names = {"#email": "email", "#reminders": "reminders_enabled", "#password": "password"}
-        values = {":old_password": user.get("password", ""), ":reminders": reminder}
+        names = {"#email": "email", "#reminders": "reminders_enabled", "#hash": "password_hash"}
+        values = {":old_hash": user["password_hash"], ":reminders": reminder}
         set_parts = ["#reminders = :reminders"]
         remove_parts = []
         if new_email:
@@ -520,8 +524,8 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
             remove_parts.append("#email")
         if new_password is not None:
             names["#reset"] = "reset_password_hash"
-            values[":new_password"] = new_password
-            set_parts.append("#password = :new_password")
+            values[":new_hash"] = hash_password(new_password)
+            set_parts.append("#hash = :new_hash")
             values[":passkey_only"] = passkey_only
             set_parts.append("passkey_only = :passkey_only")
             remove_parts.append("#reset")
@@ -532,7 +536,7 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
             result = _users_tbl.update_item(
                 Key={"name": name},
                 UpdateExpression=update,
-                ConditionExpression="#password = :old_password",
+                ConditionExpression="#hash = :old_hash",
                 ExpressionAttributeNames=names,
                 ExpressionAttributeValues=values,
                 ReturnValues="ALL_NEW",
@@ -555,16 +559,17 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         data = _json_data()
         username = _name(data.get("name"))
         user = _get_user(username)
-        if user is not None and user.get("email") and not user.get("passkey_only"):
+        if user is not None and user.get("email") and not user.get("passkey_only") and isinstance(user.get("password_hash"), str):
             # The stored hash covers the expiry, so it can't be edited.
             reset_password = f"{int(time.time()) + RESET_LIFETIME}.{secrets.token_urlsafe(32)}"
             try:
                 _users_tbl.update_item(
                     Key={"name": username},
                     UpdateExpression="SET #reset = :new",
-                    ConditionExpression="#email = :email",
-                    ExpressionAttributeNames={"#reset": "reset_password_hash", "#email": "email"},
-                    ExpressionAttributeValues={":new": _reset_hash(reset_password), ":email": user["email"]},
+                    ConditionExpression="#email = :email AND #hash = :hash AND (attribute_not_exists(passkey_only) OR passkey_only = :false)",
+                    ExpressionAttributeNames={"#reset": "reset_password_hash", "#email": "email", "#hash": "password_hash"},
+                    ExpressionAttributeValues={":new": _reset_hash(reset_password), ":email": user["email"],
+                                               ":hash": user["password_hash"], ":false": False},
                 )
                 base = os.getenv("BITLOG_URL", "https://bitlog.joukov.com/").rstrip("/") + "/"
                 link = base + "?" + urlencode({"user": username, "reset_pass": reset_password})
@@ -597,18 +602,19 @@ def init_account(app, users_tbl, get_user, invalidate_cache):
         if user is None or not _verify_reset(user, reset_password):
             return _url_auth_failure()
         update_time_zone(username, user, data.get("time_zone"))
+        new_hash = hash_password(new_password)
         try:
-            _users_tbl.update_item(
+            result = _users_tbl.update_item(
                 Key={"name": username},
-                UpdateExpression="SET #password = :new REMOVE #reset",
-                ConditionExpression="#reset = :expected",
-                ExpressionAttributeNames={"#password": "password", "#reset": "reset_password_hash"},
-                ExpressionAttributeValues={":new": new_password, ":expected": _reset_hash(reset_password)},
+                UpdateExpression="SET #hash = :new REMOVE #reset",
+                ConditionExpression="#reset = :expected AND #hash = :old AND (attribute_not_exists(passkey_only) OR passkey_only = :false)",
+                ExpressionAttributeNames={"#hash": "password_hash", "#reset": "reset_password_hash"},
+                ExpressionAttributeValues={":new": new_hash, ":expected": _reset_hash(reset_password),
+                                           ":old": user["password_hash"], ":false": False},
+                ReturnValues="ALL_NEW",
             )
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                 return _url_auth_failure()
             raise
-        user["password"] = new_password
-        user.pop("reset_password_hash", None)
-        return _signed_in_response(user, remember)
+        return _signed_in_response(result["Attributes"], remember)

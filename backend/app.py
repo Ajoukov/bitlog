@@ -9,13 +9,10 @@ from datetime import datetime, timezone
 
 from curse_words import censor
 
-from flask import Flask, request, jsonify, abort, make_response, send_from_directory
+from flask import Flask, request, jsonify, abort, send_from_directory
 import boto3
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Key
-
-import json
-from cryptography.fernet import Fernet, InvalidToken
 
 from datetime import date
 from zoneinfo import ZoneInfo
@@ -33,19 +30,11 @@ users_tbl = dynamodb.Table(USERS_TABLE)
 entries_tbl = dynamodb.Table(ENTRIES_TABLE)
 
 app = Flask(__name__)
-APP_VERSION = "date-epoch-day-2026-08-16-account-v3"
+APP_VERSION = "date-epoch-day-2026-08-16-account-v4"
 DAY_SECONDS = 86400
 MAX_DATE_AGE_SECONDS = 84 * 60 * 60
 MAX_DATE_FUTURE_SECONDS = 14 * 60 * 60
 
-LOGIN_COOKIE_NAME = "bitlog_login"
-LOGIN_COOKIE_MAX_AGE = 14 * 24 * 60 * 60
-
-login_cookie_key = os.environ.get("LOGIN_COOKIE_KEY")
-if not login_cookie_key:
-    raise RuntimeError("LOGIN_COOKIE_KEY not set")
-
-login_cipher = Fernet(login_cookie_key.encode())
 # ==================== In-memory cache ====================
 # Keyed by (endpoint, args_tuple). Cleared on any successful write.
 _cache = {}
@@ -100,20 +89,10 @@ def now_epoch_utc_seconds() -> int:
     return int(datetime.now(timezone.utc).timestamp())
 # ==================== Users ====================
 def get_user(name: str):
-    r = users_tbl.get_item(Key={"name": name})
+    r = users_tbl.get_item(Key={"name": name}, ConsistentRead=True)
     return r.get("Item")
 
 
-def create_user(name: str, password: str):
-    users_tbl.put_item(
-        Item={"name": censor(name), "password": (password or "")},
-        ConditionExpression="attribute_not_exists(#n)",
-        ExpressionAttributeNames={"#n": "name"},
-    )
-
-
-def verify_password(user_item, provided: str) -> bool:
-    return user_item.get("password", "") == (provided or "")
 # ==================== Entries ====================
 def query_user_range(
     name: str,
@@ -212,46 +191,6 @@ def json_err(err):
     msg = getattr(err, "description", str(err))
     return jsonify({"ok": False, "message": msg}), getattr(err, "code", 500)
 
-
-# ==================== Cookie ====================
-def encode_saved_login(name: str, password: str) -> str:
-    data = json.dumps(
-        {
-            "name": name,
-            "password": password,
-        },
-        separators=(",", ":"),
-    ).encode()
-
-    return login_cipher.encrypt(data).decode()
-
-
-def decode_saved_login(token: str):
-    try:
-        data = login_cipher.decrypt(token.encode())
-        login = json.loads(data.decode())
-
-        name = login.get("name")
-        password = login.get("password")
-
-        if not isinstance(name, str) or not isinstance(password, str):
-            return None
-
-        return name, password
-    except (InvalidToken, ValueError, TypeError, json.JSONDecodeError):
-        return None
-
-
-def set_saved_login_cookie(resp, name: str, password: str):
-    resp.set_cookie(
-        LOGIN_COOKIE_NAME,
-        encode_saved_login(name, password),
-        max_age=LOGIN_COOKIE_MAX_AGE,
-        secure=True,
-        httponly=True,
-        samesite="Lax",
-        path="/",
-    )
 
 # ==================== API ====================
 @app.route("/api/entry", methods=["POST"])
@@ -352,28 +291,6 @@ def create_entry():
         "ts": ts_sec,
         "date": date_day,
         "recovery_used": recovery_used,
-    })
-
-@app.route("/api/saved_login", methods=["GET"])
-def saved_login():
-    token = request.cookies.get(LOGIN_COOKIE_NAME)
-    if not token:
-        return jsonify({"ok": False}), 404
-
-    login = decode_saved_login(token)
-    if login is None:
-        return jsonify({"ok": False}), 404
-
-    name, password = login
-
-    user = get_user(name)
-    if user is None or not verify_password(user, password):
-        return jsonify({"ok": False}), 404
-
-    return jsonify({
-        "ok": True,
-        "name": name,
-        "password": password,
     })
 
 @app.route("/api/user/<name>", methods=["GET"])

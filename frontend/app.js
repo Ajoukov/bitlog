@@ -11,24 +11,6 @@ const $ = (sel) => document.querySelector(sel);
 // const api = (path) => `https://18.118.32.133/api${path}`;
 const api = (path) => `/api${path}`;
 
-async function loadSavedLogin() {
-  try {
-    const r = await fetch(api("/saved_login"));
-
-    if (!r.ok)
-      return;
-
-    const j = await r.json();
-
-    if (typeof j.name === "string")
-      nameEl.value = j.name;
-
-    if (typeof j.password === "string")
-      passEl.value = j.password;
-  } catch {
-  }
-}
-
 async function cachedGet(url) {
   const zone = window.BitlogAccount.timeZone();
   const headers = window.BitlogAccount.authHeaders();
@@ -41,7 +23,6 @@ async function cachedGet(url) {
 
 /* inputs / targets */
 const nameEl = $("#name");
-const passEl = $("#password");
 const textEl = $("#text");
 const msgEl = $("#msg");
 const wordCountEl = $("#word-count");
