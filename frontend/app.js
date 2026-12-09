@@ -408,20 +408,16 @@ function renderYearPicker(days, rerender) {
 }
 
 /* ---------- shared calendar grid builder ---------- */
-function heatmapRange(year) {
-  const today = journalToday();
-  const start = year === null ? new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1) : new Date(year, 0, 1);
-  const end = year === null ? today : new Date(year, 11, 31);
-  return { start, end };
-}
-
-function setupCalendarGrid(grid, { start, end }) {
+function setupCalendarGrid(grid, year) {
   const CELL = 12;
   const GAP = 3;
   const SPACER = 8;
 
   grid.innerHTML = "";
 
+  const today = journalToday();
+  const start = year === null ? new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1) : new Date(year, 0, 1);
+  const end = year === null ? today : new Date(year, 11, 31);
   const firstSunday = startOfWeekLocal(start);
   const weeks = Math.floor((localDateToUnixDay(end) - localDateToUnixDay(firstSunday)) / 7) + 1;
   const allDays = [];
@@ -512,12 +508,12 @@ async function loadCalendar(name) {
   const grid = $("#calendar");
   const dayToEntry = await fetch_calendar(name);
   renderYearPicker(Object.keys(dayToEntry).map(Number), () => loadCalendar(name));
-  renderHeatmap(grid, heatmapRange(heatmapYear), entryHeat(dayToEntry));
+  renderHeatmap(grid, heatmapYear, entryHeat(dayToEntry));
   scrollCalendarToRight();
 }
 
-function renderHeatmap(grid, range, describeDay) {
-  const { columns, colToGridCol } = setupCalendarGrid(grid, range);
+function renderHeatmap(grid, year, describeDay) {
+  const { columns, colToGridCol } = setupCalendarGrid(grid, year);
 
   for (let c = 0; c < columns.length; c++) {
     for (const { row, date } of columns[c].days) {
@@ -713,7 +709,7 @@ async function loadGlobalCalendar() {
     if (e.user) set.add(e.user);
   }
   renderYearPicker([...dayToUsers.keys()], loadGlobalCalendar);
-  renderHeatmap(grid, heatmapRange(heatmapYear), (date) => {
+  renderHeatmap(grid, heatmapYear, (date) => {
     const contributors = dayToUsers.get(localDateToUnixDay(date))?.size || 0;
     let shade = 0;
     if (contributors === 1) shade = 2;

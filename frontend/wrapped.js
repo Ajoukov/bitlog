@@ -8,7 +8,8 @@ let wrappedIndex = 0;
 
 const WRAPPED_IMAGE_WIDTH = 1080;
 const SVG_NS = "http://www.w3.org/2000/svg";
-const WRAPPED_HUES = [230, 275, 320, 15, 40, 165, 250, 295, 200, 230];
+const WRAPPED_REVEAL_MS = 1200;
+const WRAPPED_SWIPE_PX = 40;
 const WRAPPED_STOPWORDS = new Set(`
   a an the and or but so of to in on at for with from by up out off about into over after before then than
   as is am are was were be been being i me my mine myself we us our you your he him his she her it its they them
@@ -182,7 +183,7 @@ function quote(text) {
 function bars(values, labels) {
   const max = Math.max(...values, 1);
   const peak = argmax(values);
-  const chart = el("div", "wrapped-chart");
+  const chart = el("div");
   const row = el("div", "wrapped-bars");
   values.forEach((v, i) => {
     const bar = el("span", i === peak ? "peak" : "");
@@ -218,12 +219,35 @@ function topList(top) {
   return ol;
 }
 
-function summaryHeatmap(s) {
-  const wrap = el("div", "wrapped-heatmap-wrap");
-  const grid = el("div", "wrapped-heatmap");
-  renderHeatmap(grid, s.range, entryHeat(s.dayToEntry));
-  wrap.append(grid);
-  return wrap;
+function monthWall(s, { compact = false, reveal = false } = {}) {
+  const wall = el("div", `wrapped-wall${compact ? " wrapped-wall-compact" : ""}${reveal ? " wrapped-reveal" : ""}`);
+  const heat = entryHeat(s.dayToEntry);
+  const lit = [];
+  for (let m = 0; m < 12; m++) {
+    const first = new Date(s.range.start.getFullYear(), s.range.start.getMonth() + m, 1);
+    const daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const grid = el("div", "wrapped-month-grid");
+    for (let d = 1; d <= daysInMonth; d++) {
+      const date = new Date(first.getFullYear(), first.getMonth(), d);
+      const cell = el("span", "day");
+      const { w } = heat(date);
+      if (w > 0) {
+        cell.dataset.w = String(w);
+        lit.push(cell);
+      }
+      if (d === 1) cell.style.gridColumnStart = String(date.getDay() + 1);
+      grid.append(cell);
+    }
+    const month = el("div", "wrapped-month");
+    month.append(el("span", "wrapped-month-name", monthName(first.getMonth(), "short")), grid);
+    wall.append(month);
+  }
+  lit.forEach((cell, i) => cell.style.setProperty("--delay", `${Math.round((i * WRAPPED_REVEAL_MS) / lit.length)}ms`));
+  return wall;
+}
+
+function entryMeta(e, extra) {
+  return [unixDayToISO(e.date), plural(countWords(e.text), "word"), extra].filter(Boolean).join(" - ");
 }
 
 function drawGlow(ctx, w, h, at, radii, hsl, alpha) {
@@ -242,7 +266,7 @@ function wrappedCanvas(slideEl) {
   const box = slideEl.getBoundingClientRect();
   const style = getComputedStyle(slideEl);
   const pad = parseFloat(style.paddingLeft);
-  const parts = [...slideEl.querySelectorAll(".wrapped-kicker, .wrapped-stats, .wrapped-heatmap-wrap")].map((n) => n.getBoundingClientRect());
+  const parts = [...slideEl.querySelectorAll(".wrapped-lead, .wrapped-stats, .wrapped-wall")].map((n) => n.getBoundingClientRect());
   const top = Math.min(...parts.map((r) => r.top)) - pad;
   const w = box.width;
   const h = Math.max(...parts.map((r) => r.bottom)) + pad - top;
@@ -257,23 +281,22 @@ function wrappedCanvas(slideEl) {
   const hue = parseFloat(style.getPropertyValue("--wh"));
   ctx.fillStyle = style.backgroundColor;
   ctx.fillRect(0, 0, w, h);
-  drawGlow(ctx, w, h, [0, 0], [1.2, 0.7], `${hue} 80% 60%`, 0.38);
-  drawGlow(ctx, w, h, [1, 1], [1.1, 0.7], `${hue + 50} 80% 58%`, 0.32);
+  drawGlow(ctx, w, h, [0, 0], [1.2, 0.7], `${hue} 80% 60%`, 0.3);
 
   const at = (n) => {
     const r = n.getBoundingClientRect();
     return { x: r.left - box.left, y: r.top - top, w: r.width, h: r.height };
   };
-  for (const n of slideEl.querySelectorAll(".wrapped-heatmap-wrap, .wrapped-heatmap .day")) {
+  for (const n of slideEl.querySelectorAll(".wrapped-wall .day")) {
     const cs = getComputedStyle(n);
     const r = at(n);
     ctx.fillStyle = cs.backgroundColor;
     ctx.beginPath();
-    ctx.roundRect(r.x, r.y, r.w, r.h, parseFloat(cs.borderTopLeftRadius) * (r.w / parseFloat(cs.width)));
+    ctx.roundRect(r.x, r.y, r.w, r.h, parseFloat(cs.borderTopLeftRadius));
     ctx.fill();
   }
   ctx.textBaseline = "middle";
-  for (const n of slideEl.querySelectorAll(".wrapped-kicker, .wrapped-stats dt, .wrapped-stats dd")) {
+  for (const n of slideEl.querySelectorAll(".wrapped-lead, .wrapped-stats dt, .wrapped-stats dd, .wrapped-month-name")) {
     const cs = getComputedStyle(n);
     const r = at(n);
     ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
@@ -353,64 +376,68 @@ function shareRow(s) {
 }
 
 function wrappedSlides(s) {
-  const kicker = (t) => el("p", "wrapped-kicker", t);
+  const lead = (t) => el("p", "wrapped-lead", t);
   const big = (t, extra = "") => el("p", `wrapped-big ${extra}`.trim(), t);
   const line = (t) => el("p", "wrapped-line", t);
-  const topWord = s.top[0]?.[0] ?? "—";
+  const meta = (t) => el("p", "wrapped-meta", t);
+  const topWord = s.top[0]?.[0] ?? "none yet";
+  const since = s.sinceJoined ? "you joined" : shortDate(s.start, s.year);
 
-  const slides = [
+  return [
     slide(
-      kicker(`@${s.name}`),
+      lead(`@${s.name}`),
       big(String(s.year)),
       line("your year on bitlog, ten words at a time."),
-      el("p", "wrapped-hint", "tap the sides or use ← → to move"),
+      el("p", "wrapped-hint", "tap the sides or use the arrow keys"),
     ),
     slide(
-      kicker("where it started"),
+      lead("your first bit of the year"),
       quote(s.first.text),
-      line(`your first bit of the year, on ${shortDate(s.first.date, s.year)}.`),
+      meta(entryMeta(s.first)),
     ),
     slide(
-      kicker("you showed up"),
+      lead("you showed up on"),
       big(s.days.toLocaleString()),
-      line(`days logged. that's ${Math.round((100 * s.days) / s.possible)}% of the ${s.possible} days since ${s.sinceJoined ? "you joined" : shortDate(s.start, s.year)}.`),
+      line(`days, ${Math.round((100 * s.days) / s.possible)}% of the ${s.possible} since ${since}.`),
+      monthWall(s, { reveal: true }),
     ),
     slide(
-      kicker("longest streak"),
+      lead("your longest streak was"),
       big(s.streak.len.toLocaleString()),
       line(s.streak.len === 1
         ? "day. every streak starts somewhere."
         : `days in a row, ${shortDate(s.streak.start, s.year)} to ${shortDate(s.streak.end, s.year)}.`),
     ),
     slide(
-      kicker("in your own words"),
+      lead("you wrote"),
       big(s.words.toLocaleString()),
-      line(`words written. ${plural(s.fullTen, "bit")} used all ten.${s.top.length ? " the ones you kept coming back to:" : ""}`),
+      line(`words. ${plural(s.fullTen, "bit")} used all ten.${s.top.length ? " the words you came back to most:" : ""}`),
       topList(s.top),
     ),
     slide(
-      kicker("your rhythm"),
+      lead("your busiest month was"),
+      big(monthName(s.peakMonth, "long"), "wrapped-word"),
       bars(s.months, s.months.map((_, slot) => monthName(slotMonth(slot), "narrow"))),
-      line(`${monthName(s.peakMonth, "long")} was your busiest month (${plural(s.months[s.peakSlot], "day")}), and ${s.weekday}s were your favorite day to log.`),
+      line(`${plural(s.months[s.peakSlot], "day")} logged. ${s.weekday} was your favorite day to post.`),
     ),
     slide(
-      kicker("you're a"),
+      lead("you're a"),
       big(s.persona, "wrapped-word"),
       bars(s.hours, ["12a", "", "", "", "", "", "6a", "", "", "", "", "", "12p", "", "", "", "", "", "6p", "", "", "", "", ""]),
       line(`most of your bits land around ${hourLabel(s.peakHour)}.`),
     ),
     slide(
-      kicker("your best bit"),
+      lead("your highest-scoring bit"),
       quote(s.best.e.text),
-      line(`${shortDate(s.best.e.date, s.year)}. the heatmap scored it ${s.best.score}/10.`),
+      meta(entryMeta(s.best.e, `scored ${s.best.score}/10`)),
     ),
     slide(
-      kicker("among bitloggers"),
+      lead("by days logged, you ranked"),
       big(`#${s.rank}`),
-      line(`of ${s.people.toLocaleString()} ${s.people === 1 ? "person" : "people"} by days logged. together, everyone logged ${s.everyoneDays.toLocaleString()} days this year.`),
+      line(`of ${s.people.toLocaleString()} ${s.people === 1 ? "person" : "people"}. together, everyone logged ${s.everyoneDays.toLocaleString()} days this year.`),
     ),
     slide(
-      kicker(`@${s.name} · ${s.year} wrapped`),
+      lead(`@${s.name}'s ${s.year} on bitlog`),
       statGrid([
         ["days logged", s.days.toLocaleString()],
         ["longest streak", plural(s.streak.len, "day")],
@@ -419,22 +446,10 @@ function wrappedSlides(s) {
         ["busiest month", monthName(s.peakMonth, "long")],
         ["you're a", s.persona],
       ]),
-      summaryHeatmap(s),
+      monthWall(s, { compact: true }),
       shareRow(s),
     ),
   ];
-  slides.forEach((sl, i) => sl.style.setProperty("--wh", WRAPPED_HUES[i % WRAPPED_HUES.length]));
-  return slides;
-}
-
-function fitWrappedHeatmap() {
-  for (const grid of wrappedSlidesEl.querySelectorAll(".wrapped-heatmap")) {
-    const wrap = getComputedStyle(grid.parentElement);
-    const room = grid.parentElement.clientWidth - parseFloat(wrap.paddingLeft) - parseFloat(wrap.paddingRight);
-    const scale = Math.min(1, room / grid.offsetWidth);
-    grid.style.transform = `scale(${scale})`;
-    grid.style.marginBottom = `${grid.offsetHeight * (scale - 1)}px`;
-  }
 }
 
 function showWrappedSlide(i) {
@@ -444,7 +459,6 @@ function showWrappedSlide(i) {
   [...wrappedProgress.children].forEach((p, j) => p.classList.toggle("done", j <= wrappedIndex));
   $("#wrapped-prev").hidden = wrappedIndex === 0;
   $("#wrapped-next").hidden = wrappedIndex === slides.length - 1;
-  fitWrappedHeatmap();
 }
 
 function setWrappedSlides(slides) {
@@ -456,7 +470,7 @@ function setWrappedSlides(slides) {
 async function openWrapped() {
   const name = wrappedUser;
   const year = wrappedSeasonYear();
-  const notice = (text) => [slide(el("p", "wrapped-kicker", `@${name}`), el("p", "wrapped-line", text))];
+  const notice = (text) => [slide(el("p", "wrapped-lead", `@${name}`), el("p", "wrapped-line", text))];
   wrappedEl.hidden = false;
   document.body.classList.add("wrapped-open");
   wrappedCard.focus();
@@ -491,7 +505,26 @@ function wrappedSideStep(e) {
   return e.clientX - r.left < r.width / 3 ? -1 : 1;
 }
 
+let swipeStartX = null;
+let swiped = false;
+
+wrappedCard.addEventListener("pointerdown", (e) => {
+  swipeStartX = e.clientX;
+  swiped = false;
+});
+wrappedCard.addEventListener("pointerup", (e) => {
+  if (swipeStartX === null) return;
+  const dx = e.clientX - swipeStartX;
+  swipeStartX = null;
+  if (Math.abs(dx) < WRAPPED_SWIPE_PX) return;
+  swiped = true;
+  showWrappedSlide(wrappedIndex + (dx < 0 ? 1 : -1));
+});
 wrappedCard.addEventListener("click", (e) => {
+  if (swiped) {
+    swiped = false;
+    return;
+  }
   if (e.target.closest("a, button:not(.wrapped-nav)")) return;
   const nav = e.target.closest(".wrapped-nav");
   showWrappedSlide(wrappedIndex + (nav ? (nav.id === "wrapped-prev" ? -1 : 1) : wrappedSideStep(e)));
@@ -511,6 +544,6 @@ document.addEventListener("keydown", (e) => {
     showWrappedSlide(wrappedIndex + 1);
   }
 });
-window.addEventListener("resize", () => {
-  if (!wrappedEl.hidden) fitWrappedHeatmap();
+document.addEventListener("focusin", (e) => {
+  if (!wrappedEl.hidden && !wrappedEl.contains(e.target)) wrappedCard.focus();
 });
