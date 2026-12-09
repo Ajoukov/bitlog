@@ -313,6 +313,7 @@ async function load(name) {
   rightPanel.style.display = "";
   rightEntries.style.display = "";
   rightStreaks.style.display = "none";
+  setWrappedUser(name);
   await Promise.all([loadTimeline(name), loadCalendar(name), loadAll()]);
 }
 
@@ -407,16 +408,20 @@ function renderYearPicker(days, rerender) {
 }
 
 /* ---------- shared calendar grid builder ---------- */
-function setupCalendarGrid(grid, year) {
+function heatmapRange(year) {
+  const today = journalToday();
+  const start = year === null ? new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1) : new Date(year, 0, 1);
+  const end = year === null ? today : new Date(year, 11, 31);
+  return { start, end };
+}
+
+function setupCalendarGrid(grid, { start, end }) {
   const CELL = 12;
   const GAP = 3;
   const SPACER = 8;
 
   grid.innerHTML = "";
 
-  const today = journalToday();
-  const start = year === null ? new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1) : new Date(year, 0, 1);
-  const end = year === null ? today : new Date(year, 11, 31);
   const firstSunday = startOfWeekLocal(start);
   const weeks = Math.floor((localDateToUnixDay(end) - localDateToUnixDay(firstSunday)) / 7) + 1;
   const allDays = [];
@@ -507,28 +512,39 @@ async function loadCalendar(name) {
   const grid = $("#calendar");
   const dayToEntry = await fetch_calendar(name);
   renderYearPicker(Object.keys(dayToEntry).map(Number), () => loadCalendar(name));
-  const { columns, colToGridCol } = setupCalendarGrid(grid, heatmapYear);
+  renderHeatmap(grid, heatmapRange(heatmapYear), entryHeat(dayToEntry));
+  scrollCalendarToRight();
+}
+
+function renderHeatmap(grid, range, describeDay) {
+  const { columns, colToGridCol } = setupCalendarGrid(grid, range);
 
   for (let c = 0; c < columns.length; c++) {
     for (const { row, date } of columns[c].days) {
-      const key = localDateToUnixDay(date);
-      const score = dayToEntry[key] ? scoreEntry(dayToEntry[key].text) : 0;
+      const { w, title } = describeDay(date);
 
       const cell = document.createElement("div");
       cell.className = "day";
-      if (score > 0) cell.setAttribute("data-w", String(score));
+      if (w > 0) cell.setAttribute("data-w", String(w));
       const monthName = date.toLocaleString("en-US", { month: "long" });
       const dayNum = date.getDate();
       const yearNum = date.getFullYear();
       const ord = ordinalSuffix(dayNum);
-      cell.title = `score ${score}/10 on ${monthName} ${dayNum}${ord} ${yearNum}`;
+      cell.title = `${title} on ${monthName} ${dayNum}${ord} ${yearNum}`;
       cell.style.gridRow = String(row + 2);
       cell.style.gridColumn = String(colToGridCol[c]);
 
       grid.appendChild(cell);
     }
   }
-  scrollCalendarToRight();
+}
+
+function entryHeat(dayToEntry) {
+  return (date) => {
+    const e = dayToEntry[localDateToUnixDay(date)];
+    const score = e ? scoreEntry(e.text) : 0;
+    return { w: score, title: `score ${score}/10` };
+  };
 }
 
 /* ---------- global users + recent ---------- */
@@ -697,35 +713,16 @@ async function loadGlobalCalendar() {
     if (e.user) set.add(e.user);
   }
   renderYearPicker([...dayToUsers.keys()], loadGlobalCalendar);
-  const { columns, colToGridCol } = setupCalendarGrid(grid, heatmapYear);
-
-  for (let c = 0; c < columns.length; c++) {
-    for (const { row, date } of columns[c].days) {
-      const contributors = dayToUsers.get(localDateToUnixDay(date))?.size || 0;
-
-      const cell = document.createElement("div");
-      cell.className = "day";
-      if (contributors > 0) {
-        let shade;
-        if (contributors === 1) shade = 2;
-        else if (contributors === 2) shade = 5;
-        else if (contributors === 3) shade = 7;
-        else if (contributors === 4) shade = 9;
-        else shade = 10;
-        cell.setAttribute("data-w", String(shade));
-      }
-
-      const monthName = date.toLocaleString("en-US", { month: "long" });
-      const dayNum = date.getDate();
-      const yearNum = date.getFullYear();
-      const ord = ordinalSuffix(dayNum);
-      cell.title = `${contributors} ${contributors === 1 ? "contributor" : "contributors"} on ${monthName} ${dayNum}${ord} ${yearNum}`;
-      cell.style.gridRow = String(row + 2);
-      cell.style.gridColumn = String(colToGridCol[c]);
-
-      grid.appendChild(cell);
-    }
-  }
+  renderHeatmap(grid, heatmapRange(heatmapYear), (date) => {
+    const contributors = dayToUsers.get(localDateToUnixDay(date))?.size || 0;
+    let shade = 0;
+    if (contributors === 1) shade = 2;
+    else if (contributors === 2) shade = 5;
+    else if (contributors === 3) shade = 7;
+    else if (contributors === 4) shade = 9;
+    else if (contributors > 4) shade = 10;
+    return { w: shade, title: `${contributors} ${contributors === 1 ? "contributor" : "contributors"}` };
+  });
   scrollCalendarToRight();
 }
 
@@ -794,21 +791,27 @@ async function showEveryone() {
   rightEntries.style.display = "none";
   rightStreaks.style.display = "";
   rightPanel.style.display = "";
+  setWrappedUser(null);
   await Promise.all([loadGlobalCalendar(), loadGlobalTimeline(), loadStreaks()]);
 }
 
 /* ---------- streak computation ---------- */
+function daysByUser(entries) {
+  const userDays = new Map();
+  for (const e of entries) {
+    let set = userDays.get(e.user);
+    if (!set) { set = new Set(); userDays.set(e.user, set); }
+    set.add(e.date);
+  }
+  return userDays;
+}
+
 async function loadStreaks() {
   streaksUl.innerHTML = "";
   try {
     const j = await cachedGet(api("/all_recent?limit=5000"));
     const entries = Array.isArray(j.entries) ? j.entries : [];
-    const userDays = new Map();
-    for (const e of entries) {
-      let set = userDays.get(e.user);
-      if (!set) { set = new Set(); userDays.set(e.user, set); }
-      set.add(e.date);
-    }
+    const userDays = daysByUser(entries);
 
     const today = localUnixDay(0);
     const yesterday = localUnixDay(1);
