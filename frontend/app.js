@@ -649,21 +649,7 @@ async function loadAll() {
   const j = await cachedGet(api("/all_recent?limit=200"));
 
   let data = Array.isArray(j.entries) ? j.entries : [];
-  const byUser = new Map();
-  for (const e of data) {
-    let user_entries = byUser.get(e.user);
-    if (!user_entries) {
-      user_entries = [];
-      byUser.set(e.user, user_entries);
-    }
-    user_entries.push(e);
-  }
-  const merged = [];
-  for (const userEntries of byUser.values()) {
-    const dayToEntry = entries_to_dayToEntry(userEntries);
-    merged.push(...Object.values(dayToEntry));
-  }
-  const entries = merged.sort(byDateThenTs);
+  const entries = latestEntries(data).sort(byDateThenTs);
   console.log(entries);
   entries.forEach((e) => {
     const dayStr = unixDayToISO(e.date);
@@ -733,21 +719,7 @@ async function loadGlobalTimeline() {
   const j = await cachedGet(api("/all_recent?limit=5000"));
 
   let data = Array.isArray(j.entries) ? j.entries : [];
-  const byUser = new Map();
-  for (const e of data) {
-    let user_entries = byUser.get(e.user);
-    if (!user_entries) {
-      user_entries = [];
-      byUser.set(e.user, user_entries);
-    }
-    user_entries.push(e);
-  }
-  const merged = [];
-  for (const userEntries of byUser.values()) {
-    const dayToEntry = entries_to_dayToEntry(userEntries);
-    merged.push(...Object.values(dayToEntry));
-  }
-  const entries = merged.sort(byDateThenTs);
+  const entries = latestEntries(data).sort(byDateThenTs);
 
   entries.forEach((e) => {
     const li = document.createElement("li");
@@ -792,6 +764,19 @@ async function showEveryone() {
 }
 
 /* ---------- streak computation ---------- */
+function latestEntries(entries) {
+  const byUser = new Map();
+  for (const e of entries) {
+    let userEntries = byUser.get(e.user);
+    if (!userEntries) {
+      userEntries = [];
+      byUser.set(e.user, userEntries);
+    }
+    userEntries.push(e);
+  }
+  return [...byUser.values()].flatMap((userEntries) => Object.values(entries_to_dayToEntry(userEntries)));
+}
+
 function daysByUser(entries) {
   const userDays = new Map();
   for (const e of entries) {

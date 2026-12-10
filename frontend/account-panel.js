@@ -76,6 +76,7 @@
       ui.settings.hidden = true;
       ui.settingsToggle.setAttribute("aria-expanded", "false");
     }
+    document.dispatchEvent(new Event("bitlog:account"));
   }
 
   function updateUser(data) {
