@@ -10,6 +10,7 @@ const WRAPPED_IMAGE_WIDTH = 1080;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const WRAPPED_REVEAL_MS = 1200;
 const WRAPPED_SWIPE_PX = 40;
+const WRAPPED_RELEASE_DAYS = 7;
 const WRAPPED_STOPWORDS = new Set(`
   a an the and or but so of to in on at for with from by up out off about into over after before then than
   as is am are was were be been being i me my mine myself we us our you your he him his she her it its they them
@@ -21,26 +22,22 @@ const WRAPPED_STOPWORDS = new Set(`
 
 function wrappedSeasonYear() {
   const now = new Date();
-  return now.getMonth() === 11 ? now.getFullYear() : null;
+  return now.getMonth() === 0 && now.getDate() <= WRAPPED_RELEASE_DAYS ? now.getFullYear() - 1 : null;
 }
 
 function wrappedRange(year) {
-  return { start: new Date(year - 1, 11, 1), end: new Date(year, 10, 30) };
+  return { start: new Date(year, 0, 1), end: new Date(year, 11, 31) };
 }
 
-function wrappedMonthSlot(day) {
-  return (new Date(day * DAY_MS).getUTCMonth() + 1) % 12;
-}
-
-function slotMonth(slot) {
-  return (slot + 11) % 12;
+function updateWrappedButton() {
+  const year = wrappedSeasonYear();
+  wrappedBtn.hidden = year === null || !wrappedUser || wrappedUser !== window.BitlogAccount.name();
+  if (!wrappedBtn.hidden) wrappedBtn.textContent = `${year} wrapped`;
 }
 
 function setWrappedUser(name) {
-  const year = wrappedSeasonYear();
   wrappedUser = name;
-  wrappedBtn.textContent = `${year} wrapped`;
-  wrappedBtn.hidden = !name || year === null;
+  updateWrappedButton();
 }
 
 function el(tag, className, text) {
@@ -87,11 +84,14 @@ function longestRun(days) {
   return best;
 }
 
+function entryWords(text) {
+  return [...visibleText(text).matchAll(WORD_RE)].map((m) => m[1].toLowerCase().replace(/’/g, "'"));
+}
+
 function topWords(entries, n) {
   const counts = new Map();
   for (const e of entries) {
-    for (const m of visibleText(e.text).matchAll(WORD_RE)) {
-      const w = m[1].toLowerCase().replace(/’/g, "'");
+    for (const w of entryWords(e.text)) {
       if (w.length < 3 || /^\d+$/.test(w) || WRAPPED_STOPWORDS.has(w)) continue;
       counts.set(w, (counts.get(w) || 0) + 1);
     }
@@ -104,6 +104,21 @@ function postingPersona(hour) {
   if (hour >= 12 && hour < 17) return "afternoon logger";
   if (hour >= 17 && hour < 21) return "evening logger";
   return "night owl";
+}
+
+function mentions(e, user) {
+  return entryWords(e.text).flatMap((w) => w.split(/[-']/)).includes(user.toLowerCase());
+}
+
+function topMention(pairs) {
+  const tally = new Map();
+  for (const [user, e] of pairs) {
+    const t = tally.get(user) || { user, n: 0, latest: e };
+    t.n++;
+    if (e.date > t.latest.date) t.latest = e;
+    tally.set(user, t);
+  }
+  return [...tally.values()].sort((a, b) => b.n - a.n || b.latest.date - a.latest.date)[0] ?? null;
 }
 
 function hourLabel(hour) {
@@ -128,18 +143,20 @@ async function wrappedStats(name, year) {
   const possible = end - Math.max(start, joined) + 1;
   const wordCounts = entries.map((e) => countWords(e.text));
   const hours = countBy(entries, (e) => new Date(e.ts * 1000).getHours(), 24);
-  const months = countBy(days, wrappedMonthSlot, 12);
+  const months = countBy(days, (d) => new Date(d * DAY_MS).getUTCMonth(), 12);
   const weekdays = countBy(days, (d) => new Date(d * DAY_MS).getUTCDay(), 7);
   const best = entries
     .map((e, i) => ({ e, score: scoreEntry(e.text), words: wordCounts[i] }))
     .sort((a, b) => b.score - a.score || b.words - a.words || b.e.date - a.e.date)[0];
 
-  const yearDays = [...daysByUser(all.entries || [])]
-    .map(([user, set]) => ({ user, n: [...set].filter(inYear).length }))
-    .filter((u) => u.n > 0 && u.user !== name);
+  const othersBits = latestEntries(all.entries || []).filter((e) => inYear(e.date) && e.user !== name);
+  const perUser = new Map();
+  for (const e of othersBits) perUser.set(e.user, (perUser.get(e.user) || 0) + 1);
+  const yearDays = [...perUser].map(([user, n]) => ({ user, n }));
+  const others = [...new Set((all.entries || []).map((e) => e.user))].filter((u) => u !== name);
 
   const peakHour = argmax(hours);
-  const peakSlot = argmax(months);
+  const peakMonth = argmax(months);
   return {
     name,
     year,
@@ -158,10 +175,11 @@ async function wrappedStats(name, year) {
     peakHour,
     persona: postingPersona(peakHour),
     months,
-    peakSlot,
-    peakMonth: slotMonth(peakSlot),
+    peakMonth,
     weekday: new Date(Date.UTC(2000, 0, 2 + argmax(weekdays))).toLocaleString("en-US", { weekday: "long", timeZone: "UTC" }).toLowerCase(),
     best,
+    mentioned: topMention(entries.flatMap((e) => others.filter((u) => mentions(e, u)).map((u) => [u, e]))),
+    mentionedBy: topMention(othersBits.filter((e) => mentions(e, name)).map((e) => [e.user, e])),
     rank: 1 + yearDays.filter((u) => u.n > days.length).length,
     people: yearDays.length + 1,
     everyoneDays: yearDays.reduce((a, u) => a + u.n, days.length),
@@ -382,6 +400,13 @@ function wrappedSlides(s) {
   const meta = (t) => el("p", "wrapped-meta", t);
   const topWord = s.top[0]?.[0] ?? "none yet";
   const since = s.sinceJoined ? "you joined" : shortDate(s.start, s.year);
+  const mentionSlide = (text, m) => m && slide(
+    lead(text),
+    big(`@${m.user}`, "wrapped-word"),
+    line(`in ${plural(m.n, "bit")}. the latest:`),
+    quote(m.latest.text),
+    meta(entryMeta(m.latest)),
+  );
 
   return [
     slide(
@@ -417,8 +442,8 @@ function wrappedSlides(s) {
     slide(
       lead("your busiest month was"),
       big(monthName(s.peakMonth, "long"), "wrapped-word"),
-      bars(s.months, s.months.map((_, slot) => monthName(slotMonth(slot), "narrow"))),
-      line(`${plural(s.months[s.peakSlot], "day")} logged. ${s.weekday} was your favorite day to post.`),
+      bars(s.months, s.months.map((_, m) => monthName(m, "narrow"))),
+      line(`${plural(s.months[s.peakMonth], "day")} logged. ${s.weekday} was your favorite day to post.`),
     ),
     slide(
       lead("you're a"),
@@ -431,6 +456,8 @@ function wrappedSlides(s) {
       quote(s.best.e.text),
       meta(entryMeta(s.best.e, `scored ${s.best.score}/10`)),
     ),
+    mentionSlide("who you mentioned most", s.mentioned),
+    mentionSlide("who mentioned you most", s.mentionedBy),
     slide(
       lead("by days logged, you ranked"),
       big(`#${s.rank}`),
@@ -449,7 +476,7 @@ function wrappedSlides(s) {
       monthWall(s, { compact: true }),
       shareRow(s),
     ),
-  ];
+  ].filter(Boolean);
 }
 
 function showWrappedSlide(i) {
@@ -478,9 +505,7 @@ async function openWrapped() {
   let slides;
   try {
     const s = await wrappedStats(name, year);
-    const range = wrappedRange(year);
-    const span = `${shortDate(localDateToUnixDay(range.start), year)} and ${shortDate(localDateToUnixDay(range.end), year)}`;
-    slides = s ? wrappedSlides(s) : notice(`no bits between ${span}. see you next december.`);
+    slides = s ? wrappedSlides(s) : notice(`no bits in ${year}. see you next january.`);
   } catch {
     slides = notice("couldn't load your wrapped. try again in a bit.");
   }
@@ -495,6 +520,10 @@ function closeWrapped() {
 }
 
 wrappedBtn.addEventListener("click", openWrapped);
+document.addEventListener("bitlog:account", () => {
+  updateWrappedButton();
+  if (!wrappedEl.hidden && wrappedBtn.hidden) closeWrapped();
+});
 $("#wrapped-close").addEventListener("click", closeWrapped);
 wrappedEl.addEventListener("click", (e) => {
   if (e.target === wrappedEl) closeWrapped();

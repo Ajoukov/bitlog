@@ -156,6 +156,7 @@ body.wrapped-open {
 
 .wrapped-big.wrapped-word {
   font-size: clamp(2.5rem, 12vw, 3.6rem);
+  overflow-wrap: anywhere;
 }
 
 .wrapped-line {
