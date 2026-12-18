@@ -50,7 +50,7 @@ def invalidate_cache():
 # ==================== Text utils ====================
 WORD_RE = re.compile(r"\b[\w’'-]+\b")
 LINK_RE = re.compile(
-    r"\[([^\]\n]+)\]\(((?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)",
+    r"\[([^\]\n]+)\]\(((?:https?://|mailto:[a-z0-9._+-]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)",
     re.IGNORECASE,
 )
 MAX_LINKS = 1
@@ -64,7 +64,7 @@ def visible_text(s: str) -> str:
 
 def count_words(s: str) -> int:
     # Server still enforces <= 10 words, but we do NOT store this count.
-    return len(WORD_RE.findall(visible_text(s)))
+    return len(WORD_RE.findall(re.sub(r"[\w.+-]{1,64}@[\w.-]+", "x", visible_text(s))))
 
 
 def entry_limit_error(s: str):

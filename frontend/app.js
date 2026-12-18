@@ -53,7 +53,7 @@ let heatmapYear = null;
 
 const WORD_RE =
   /(?:^|[^\p{L}\p{M}\p{N}_])([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*(?:[’'-][\p{L}\p{M}\p{N}_]+)*)/gu;
-const LINK_RE = /\[([^\]\n]+)\]\(((https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)/gi;
+const LINK_RE = /\[([^\]\n]+)\]\(((https?:\/\/|mailto:[a-z0-9._+-]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#][^\s)]*)?)\)/gi;
 const MAX_LINKS = 1;
 const MAX_URL_CHARS = 100;
 const MAX_TEXT_CHARS = 120;
@@ -65,7 +65,7 @@ function visibleText(s) {
 
 function countWords(s) {
   let n = 0;
-  for (const _ of visibleText(s).matchAll(WORD_RE)) n++;
+  for (const _ of visibleText(s).replace(/[\w.+-]{1,64}@[\w.-]+/g, "x").matchAll(WORD_RE)) n++;
   return n;
 }
 
